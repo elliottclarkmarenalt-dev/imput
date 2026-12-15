@@ -5,6 +5,8 @@ on:
     paths:
       - 'imput-cbf-v3.2.5-windows-build-ready.zip'
       - 'imput-cbf-v3.2.5-windows-build-ready(1).zip'
+      - 'imput-cbf-v3.2.5-windows-build-ready(1)(1).zip'
+      - '.github/workflows/build.yml'
 
 jobs:
   build:
@@ -16,13 +18,17 @@ jobs:
       - name: Restore CBF v3.2.5 source package
         shell: pwsh
         run: |
-          $archive = "imput-cbf-v3.2.5-windows-build-ready.zip"
-          if (!(Test-Path $archive)) {
-            $archive = "imput-cbf-v3.2.5-windows-build-ready(1).zip"
+          $archives = @(
+            "imput-cbf-v3.2.5-windows-build-ready.zip",
+            "imput-cbf-v3.2.5-windows-build-ready(1).zip",
+            "imput-cbf-v3.2.5-windows-build-ready(1)(1).zip"
+          )
+          $archive = $archives | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$archive) {
+            Get-ChildItem -File *.zip | ForEach-Object { Write-Host "Found ZIP: $($_.Name)" }
+            throw "Could not find the v3.2.5 build-ready ZIP in the repository root."
           }
-          if (!(Test-Path $archive)) {
-            throw "Upload the v3.2.5 build-ready ZIP to the repository root."
-          }
+          Write-Host "Using source archive: $archive"
           Expand-Archive -LiteralPath $archive -DestinationPath ".cbf-build" -Force
           $source = Join-Path ".cbf-build" "imput_mod_src"
           if (!(Test-Path (Join-Path $source "src/main.cpp"))) {
