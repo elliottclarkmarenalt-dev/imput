@@ -54,6 +54,7 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <mutex>
 #include <atomic>
 #include <random>
 #include <unordered_map>
@@ -204,6 +205,9 @@ namespace {
         bool console = false;
         double budgetMs = 6.0;
         bool practiceOnly = true;    // v2.1: only buffer in practice mode
+        bool scheduleOn = false;     // progress schedule: no buffering from scheduleOffPct up to scheduleOnPct
+        float scheduleOffPct = 16.52f;
+        float scheduleOnPct = 60.78f;
         int groundHorizon = 130;     // v2.1: how far ahead cube/ball/spider predictions look
         int releaseShift = 0;        // v2.1: delay of the last delivered press, reused for its release
         int waveHorizon = 65;        // v2.2: how far ahead wave predictions look (mini = 15 less)
@@ -459,6 +463,126 @@ namespace {
         }
     }
 
+#ifdef GEODE_IS_WINDOWS
+    // Monitor window (setting "monitor-window", Windows only): a small separate always-on-top
+    // window with the stage + the same live log as the F9 console. It is excluded from screen
+    // capture (Discord, OBS...), so you see it and a stream does not, while the game itself and
+    // its on-screen AUTOPLAY tag are captured as usual. If Windows can't exclude it from capture
+    // the window is not opened at all.
+    namespace monitor {
+        constexpr DWORD AFFINITY_EXCLUDE = 0x11;  // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+)
+        constexpr DWORD AFFINITY_MONITOR = 0x01;  // WDA_MONITOR: older Windows, shows black in captures
+        HWND hwnd = nullptr;
+        std::mutex mtx;
+        std::string title;
+        std::vector<std::string> lines;
+        bool classRegistered = false;
+
+        void close() {
+            if (hwnd) {
+                HWND h = hwnd;
+                hwnd = nullptr;
+                DestroyWindow(h);
+            }
+        }
+
+        LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+            switch (msg) {
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_PAINT: {
+                PAINTSTRUCT ps;
+                HDC dc = BeginPaint(h, &ps);
+                RECT rc;
+                GetClientRect(h, &rc);
+                HBRUSH bg = CreateSolidBrush(RGB(12, 14, 22));
+                FillRect(dc, &rc, bg);
+                DeleteObject(bg);
+                HFONT font = CreateFontA(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas");
+                HGDIOBJ old = SelectObject(dc, font);
+                SetBkMode(dc, TRANSPARENT);
+                std::string t;
+                std::vector<std::string> ls;
+                {
+                    std::lock_guard<std::mutex> g(mtx);
+                    t = title;
+                    ls = lines;
+                }
+                int y = 8;
+                auto draw = [&](std::string const& str, COLORREF c) {
+                    SetTextColor(dc, c);
+                    RECT r { 10, y, rc.right - 10, y + 20 };
+                    DrawTextA(dc, str.c_str(), -1, &r, DT_NOPREFIX | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    y += 22;
+                };
+                draw(t, RGB(255, 215, 90));
+                for (auto const& str : ls) {
+                    auto c = lineColor(str);
+                    draw(str, RGB(c.r, c.g, c.b));
+                }
+                SelectObject(dc, old);
+                DeleteObject(font);
+                EndPaint(h, &ps);
+                return 0;
+            }
+            case WM_CLOSE:
+                // closing the window turns the setting off (the setting listener closes it too)
+                Mod::get()->setSettingValue<bool>("monitor-window", false);
+                close();
+                return 0;
+            default:
+                break;
+            }
+            return DefWindowProcA(h, msg, w, l);
+        }
+
+        void refresh() {
+            if (!hwnd) {
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> g(mtx);
+                title = stageText();
+                lines.assign(buf.logLines.begin(), buf.logLines.end());
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+
+        void open() {
+            if (hwnd) {
+                return;
+            }
+            HINSTANCE inst = GetModuleHandleA(nullptr);
+            if (!classRegistered) {
+                WNDCLASSA wc {};
+                wc.lpfnWndProc = proc;
+                wc.hInstance = inst;
+                wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+                wc.lpszClassName = "CBFMonitorWindow";
+                if (!RegisterClassA(&wc)) {
+                    return;
+                }
+                classRegistered = true;
+            }
+            hwnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "CBFMonitorWindow", "CBF monitor (hidden from capture)",
+                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME, 40, 40, 560, 270, nullptr, nullptr, inst, nullptr);
+            if (!hwnd) {
+                return;
+            }
+            // excluded from capture BEFORE it is ever shown
+            if (!SetWindowDisplayAffinity(hwnd, AFFINITY_EXCLUDE) && !SetWindowDisplayAffinity(hwnd, AFFINITY_MONITOR)) {
+                geode::log::warn("monitor window: this Windows can't hide a window from capture, so it was not opened");
+                close();
+                Mod::get()->setSettingValue<bool>("monitor-window", false);
+                return;
+            }
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            refresh();
+        }
+    }
+#endif
+
     // Log line -> in-game panel history, plus the Windows console if enabled.
     // (Formatting a short string is cheap; it was the synchronous console writes
     //  that hitched, and those still only happen with the console setting on.)
@@ -485,6 +609,9 @@ namespace {
         // v2.71: redrawn once per physics step instead of on every line (a click that logs
         // 4 lines rebuilt all 8 labels 4 times)
         buf.panelDirty = buf.panelOpen;
+#ifdef GEODE_IS_WINDOWS
+        monitor::refresh();
+#endif
     }
 
     bool isGhost(PlayerObject* p) {
@@ -714,6 +841,9 @@ namespace {
         buf.budgetMs = mod->getSettingValue<double>("sim-budget-ms");
         buf.autoBudget = mod->getSettingValue<bool>("auto-budget");
         buf.practiceOnly = mod->getSettingValue<bool>("practice-only");
+        buf.scheduleOn = mod->getSettingValue<bool>("schedule-enabled");
+        buf.scheduleOffPct = static_cast<float>(mod->getSettingValue<double>("schedule-off-percent"));
+        buf.scheduleOnPct = static_cast<float>(mod->getSettingValue<double>("schedule-on-percent"));
         buf.groundHorizon = static_cast<int>(mod->getSettingValue<int64_t>("ground-horizon"));
         buf.waveHorizon = static_cast<int>(mod->getSettingValue<int64_t>("wave-horizon"));
         buf.assumeOrbs = mod->getSettingValue<bool>("orb-assume-hit");
@@ -3914,17 +4044,6 @@ namespace {
         if (attemptStats.saves > 0) {
             ++sessionStats.attempts;
             say("attempt: {}", attemptSummary());
-            // auto-tune hint: every 5 attempts, which stage would have covered how early you click
-            if (sessionStats.saves >= 8 && sessionStats.attempts % 5 == 0) {
-                double avgTicks = static_cast<double>(sessionStats.earlySum) / sessionStats.saves;
-                for (int i = 0; i < STAGE_COUNT; ++i) {
-                    if (STAGES[i].enabled && !STAGES[i].custom && STAGES[i].ticksAll >= avgTicks * 1.5) {
-                        say("auto-tune: you click about {:.1f} frames early on average; stage {} (key 6) allows {:.1f} frames and would cover it",
-                            avgTicks * TICK, i + 1, STAGES[i].ticksAll * TICK);
-                        break;
-                    }
-                }
-            }
         }
         attemptStats = {};
     }
@@ -4365,6 +4484,15 @@ namespace {
         if (buf.practiceOnly && !layer->m_isPracticeMode) {
             buf.appliedInput = down;
             return false;
+        }
+        // progress schedule: buffering is off from scheduleOffPct until scheduleOnPct (or to the end
+        // of the level when the on percent isn't above the off percent)
+        if (buf.scheduleOn) {
+            float pct = layer->getCurrentPercent();
+            if (pct >= buf.scheduleOffPct && (buf.scheduleOnPct <= buf.scheduleOffPct || pct < buf.scheduleOnPct)) {
+                buf.appliedInput = down;
+                return false;
+            }
         }
         // v2.4: the ghost never presses left/right, so platformer predictions are meaningless.
         if (layer->m_isPlatformer) {
@@ -9595,56 +9723,6 @@ namespace online {
         say("recorder: saved {} inputs to {} (open Macros to find it)", rec.inputs.size(), path.filename().string());
     }
 
-    // v3.3 spam test (key F4): click as fast as you can for 5 seconds, then it tells you your average
-    // and peak clicks per second.
-    struct SpamTest {
-        bool on = false;
-        std::chrono::steady_clock::time_point start;
-        std::vector<double> times;
-    };
-    SpamTest spamTest;
-
-    void spamClick() {
-        if (spamTest.on) {
-            spamTest.times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - spamTest.start).count());
-        }
-    }
-
-    void spamFinish() {
-        spamTest.on = false;
-        size_t n = spamTest.times.size();
-        size_t peak = 0;
-        size_t lo = 0;
-        for (size_t hi = 0; hi < n; ++hi) {
-            while (spamTest.times[hi] - spamTest.times[lo] > 1.0) {
-                ++lo;
-            }
-            peak = std::max(peak, hi - lo + 1);
-        }
-        std::string text = fmt::format("{} clicks in 5 seconds.\nAverage: {:.1f} clicks per second.\nBest second: {} clicks.", n, n / 5.0, peak);
-        say("spam test: {}", text);
-        queueInMainThread([text] {
-            FLAlertLayer::create("Spam test", text, "OK")->show();
-        });
-    }
-
-    void spamToggle() {
-        if (spamTest.on) {
-            spamFinish();
-            return;
-        }
-        spamTest.on = true;
-        spamTest.start = std::chrono::steady_clock::now();
-        spamTest.times.clear();
-        say("spam test: started, click as fast as you can for 5 seconds");
-    }
-
-    void spamTick() {
-        if (spamTest.on && std::chrono::duration<double>(std::chrono::steady_clock::now() - spamTest.start).count() >= 5.0) {
-            spamFinish();
-        }
-    }
-
     // test 73: a macro without position records only lines up from the level's start (test 71/72
     // played it by step from a start position too: the wrong inputs in the wrong places)
     bool macroUsable(PlayLayer* layer) {
@@ -10881,7 +10959,7 @@ class BufferMenu : public geode::Popup {
         { "save-ding", "Ding On Save", "A sound when a click is saved" },
         { "performance-mode", "Performance Mode", "Lighter searches for weak phones" },
     };
-    static constexpr char const* TABS[] = { "Log", "Buffer", "Modes", "Tools", "Account" };  // test 91: Account
+    static constexpr char const* TABS[] = { "Log", "Stage", "Modes", "Tools", "Account" };  // test 91: Account
     static constexpr int TAB_ACCOUNT = 4;
     static constexpr int TAB_TUNING = 5;
     static constexpr int TAB_SETTINGS = 6;
@@ -11108,7 +11186,7 @@ private:
     }
 
     // v3.2: the website's pixel TV font (VT323) in the dark look; Exo 2 / Orbitron in the light one
-    static inline bool s_siteFont = false;  // cleaner look: Exo 2 / Orbitron instead of the pixel TV font
+    static inline bool s_siteFont = true;
     static char const* bodyFont() {
         return s_siteFont ? "vt323.fnt"_spr : "exo2.fnt"_spr;
     }
@@ -11241,8 +11319,14 @@ private:
             roundRect(d, r, 9.f, cardFill(), 0.6f, col(m_t.main, 0.45f));
         }
         else {
-            // cleaner look: a flat dark card with a thin accent edge (no TV case, no scan lines)
-            roundRect(d, r, 10.f, col({ 30, 24, 60 }, 0.92f), 0.6f, col(m_t.main, 0.32f));
+            // v3.2: an old TV like on the website: a dark case, a grey screen inside with scan lines
+            roundRect(d, { r.origin.x - 1.5f, r.origin.y - 1.5f, r.size.width + 3.f, r.size.height + 3.f }, 10.5f, col({ 22, 21, 26 }, 0.97f), 0.6f,
+                col({ 255, 255, 255 }, 0.08f));
+            CCRect in { r.origin.x + 2.f, r.origin.y + 2.f, r.size.width - 4.f, r.size.height - 4.f };
+            roundRect(d, in, 8.f, col({ 50, 51, 58 }, 0.92f), 0.5f, col({ 0, 0, 0 }, 0.7f));
+            for (float y = in.getMinY() + 2.f; y < in.getMaxY() - 2.f; y += 3.f) {
+                d->drawSegment({ in.getMinX() + 3.f, y }, { in.getMaxX() - 3.f, y }, 0.3f, { 0.f, 0.f, 0.f, 0.22f });
+            }
         }
         m_page->addChild(d, 1);
         if (!title.empty()) {
@@ -11663,7 +11747,7 @@ private:
     }
 
     void pageStage() {
-        pageTitle("Buffer");
+        pageTitle("Stage");
         float x = contentX(), w = contentW(), top = contentTop();
         // stage buttons
         float sh = 52.f;
@@ -11781,9 +11865,9 @@ private:
         card({ rx, FOOT + 6.f, colW, top - FOOT - 6.f }, "Autoplay", "for showcases");
         label(m_page, "Plays the level for you to record a showcase.", 0.38f, m_text, { rx + 9.f, top - 30.f }, { 0.f, 0.5f })
             ->limitLabelWidth(colW - 18.f, 0.38f, 0.15f);
-        label(m_page, "Runs it plays can save like normal attempts, so", 0.36f, m_muted, { rx + 9.f, top - 44.f }, { 0.f, 0.5f })
+        label(m_page, "Nothing it plays is saved as progress, and", 0.36f, m_muted, { rx + 9.f, top - 44.f }, { 0.f, 0.5f })
             ->limitLabelWidth(colW - 18.f, 0.36f, 0.15f);
-        label(m_page, "turn it off by key F1 or the button below.", 0.36f, m_muted, { rx + 9.f, top - 55.f }, { 0.f, 0.5f })
+        label(m_page, "AUTOPLAY stays on screen while it runs.", 0.36f, m_muted, { rx + 9.f, top - 55.f }, { 0.f, 0.5f })
             ->limitLabelWidth(colW - 18.f, 0.36f, 0.15f);
         bool inLevel = GameManager::get()->m_playLayer != nullptr;
         button(m_pageMenu, autoplay.active ? "Stop Autoplay" : "Start Autoplay", menu_selector(BufferMenu::onAutoplay),
@@ -12154,7 +12238,7 @@ private:
     void applyLook() {
         m_t = currentTheme();
         m_light = Mod::get()->getSavedValue<bool>("ui-light", false);
-        s_siteFont = false;  // cleaner look in the dark theme too
+        s_siteFont = !m_light;
         m_bg = Mod::get()->getSavedValue<int>("ui-bg", 0);
         if (m_light) {
             m_text = { 34, 28, 56 };
@@ -13575,37 +13659,6 @@ namespace {
             case 7:
                 recSave(layer);
                 break;
-            case 8: {
-                // master off (default F3): the buffer, autoplay and recording all stop; press again to come back
-                static int stageBefore = -1;
-                int off = STAGE_COUNT - 1;
-                if (buf.stage != off) {
-                    stageBefore = buf.stage;
-                    if (autoplay.active) {
-                        stopAutoplay("");
-                    }
-                    Mod::get()->setSettingValue<bool>("record-macro", false);
-                    rec.enabled = false;
-                    cycleStage(off - buf.stage);
-                    say("MASTER OFF: buffer, autoplay and recording are off (press the key again to turn the buffer back on)");
-                }
-                else {
-                    cycleStage((stageBefore >= 0 ? stageBefore : 4) - buf.stage);
-                    say("master on: back on stage {}", stageText());
-                }
-                break;
-            }
-            case 9:
-                spamToggle();
-                break;
-            case 10: {
-                bool now = !Mod::get()->getSettingValue<bool>("record-macro");
-                Mod::get()->setSettingValue<bool>("record-macro", now);
-                rec.enabled = now;
-                rec.age = 60;
-                say("recorder {} (practice mode only; F2 saves)", now ? "on" : "off");
-                break;
-            }
             case 6: {
                 // F1 (default): start / stop autoplay, same as the Start / Stop Autoplay button
                 if (autoplay.active) {
@@ -13622,8 +13675,8 @@ namespace {
     }
 
     void setupKeybinds() {
-        char const* binds[] = { "bind-stage", "bind-menu", "bind-export", "bind-console", "bind-path", "bind-forget", "bind-autoplay", "bind-save-macro", "bind-master-off", "bind-spam-test", "bind-record-toggle" };
-        for (int i = 0; i < 11; ++i) {
+        char const* binds[] = { "bind-stage", "bind-menu", "bind-export", "bind-console", "bind-path", "bind-forget", "bind-autoplay", "bind-save-macro" };
+        for (int i = 0; i < 8; ++i) {
             listenForKeybindSettingPresses(binds[i], [i](Keybind const&, bool down, bool repeat, double) {
                 if (down && !repeat) {
                     keyAction(i);
@@ -13909,6 +13962,21 @@ $on_mod(Loaded) {
     setupKeybinds();
     online::start();
     account::refresh();  // test 92: is this game linked (autoplay and updates need it)
+#ifdef GEODE_IS_WINDOWS
+    listenForSettingChanges<bool>("monitor-window", [](bool on) {
+        if (on) {
+            monitor::open();
+        }
+        else {
+            monitor::close();
+        }
+    });
+    queueInMainThread([] {
+        if (Mod::get()->getSettingValue<bool>("monitor-window")) {
+            monitor::open();
+        }
+    });
+#endif
     CBF_STEP("loaded: keybinds done");
     // v2.99.3: shows in the log whether the game reaches its first frame (iOS start crash hunt)
     queueInMainThread([] { CBF_STEP("first frame"); });
@@ -13958,7 +14026,6 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
     // test 72: macro inputs go in here, at the start of the step, the way bots press them
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         recTick(this);
-        spamTick();
         if (autoplay.active && !buf.simulating && static_cast<GJBaseGameLayer*>(autoplay.layer) == static_cast<GJBaseGameLayer*>(this)) {
             macroStep(autoplay.layer);
         }
@@ -14257,9 +14324,6 @@ class $modify(BufBaseGameLayer, GJBaseGameLayer) {
             autoplay.verifyAt = -1;
         }
         if (!buf.simulating && button == 1 && !buf.injecting) {
-            if (down) {
-                spamClick();
-            }
             auto* p1 = this->m_player1;
             if (down || (p1 && (p1->m_isDart || p1->m_isRobot))) {
                 finishDrift("");

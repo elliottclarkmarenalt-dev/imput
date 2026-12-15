@@ -42,6 +42,15 @@
 			"description": "Let the ghost use orbs, pads, gravity portals and speed portals. Turn off if you see glitches with objects.",
 			"default": true
 		},
+		"monitor-window": {
+			"type": "bool",
+			"name": "Monitor window (hidden from capture)",
+			"description": "Opens a small separate window with the buffer stage and the console log. It is excluded from screen capture (Discord, OBS), so you can see it while your stream only shows the game. The on-screen AUTOPLAY tag is still captured.",
+			"default": false,
+			"platforms": [
+				"windows"
+			]
+		},
 		"debug-console": {
 			"type": "bool",
 			"name": "Debug console window",
@@ -58,6 +67,30 @@
 			"default": 130,
 			"min": 48,
 			"max": 240
+		},
+		"schedule-enabled": {
+			"type": "bool",
+			"name": "Progress schedule",
+			"description": "Turn buffering off for part of the level, by progress. Buffering is off from the 'off' percent until the 'on' percent and on everywhere else.",
+			"default": false
+		},
+		"schedule-off-percent": {
+			"type": "float",
+			"name": "Schedule: buffering off at (%)",
+			"description": "Level progress where buffering stops.",
+			"default": 16.52,
+			"min": 0,
+			"max": 100,
+			"control": { "input": true, "arrows": true, "slider": true }
+		},
+		"schedule-on-percent": {
+			"type": "float",
+			"name": "Schedule: buffering back on at (%)",
+			"description": "Level progress where buffering starts again. If this isn't above the 'off' percent, buffering stays off to the end of the level.",
+			"default": 60.78,
+			"min": 0,
+			"max": 100,
+			"control": { "input": true, "arrows": true, "slider": true }
 		},
 		"practice-only": {
 			"type": "bool",
