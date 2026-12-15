@@ -157,10 +157,12 @@ jobs:
               }
 
           '@
-          $code = $code.Replace('    // test 91: your account:', $macroPage + '    // test 91: your account:')
+          $accountMarker = [regex]::new('(?m)^    void pageAccount\(\) \{')
+          $code = $accountMarker.Replace($code, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $macroPage + $m.Value }, 1)
           $nl = [Environment]::NewLine
-          $code = $code.Replace('            case 3: pageTools(); break;' + $nl + '            case TAB_ACCOUNT:', '            case 3: pageTools(); break;' + $nl + '            case 4: pageMacros(); break;' + $nl + '            case TAB_ACCOUNT:')
-          if (!$code.Contains('void pageMacros()') -or !$code.Contains('case 4: pageMacros();')) { throw "Could not add the Macros page." }
+          $accountCase = [regex]::new('(?m)^            case TAB_ACCOUNT: pageAccount\(\); break;')
+          $code = $accountCase.Replace($code, '            case 4: pageMacros(); break;' + $nl + '            case TAB_ACCOUNT: pageAccount(); break;', 1)
+          if (!$code.Contains('void pageMacros()')) { throw "Could not insert the Macros page." }
           Set-Content -LiteralPath $mainPath -Value $code -NoNewline
 
 
