@@ -34,6 +34,32 @@ jobs:
           if (!(Test-Path (Join-Path $source "src/main.cpp"))) {
             throw "The archive does not contain imput_mod_src/src/main.cpp."
           }
+          $mainPath = Join-Path $source "src/main.cpp"
+          $code = Get-Content -LiteralPath $mainPath -Raw
+
+          # Geode 6.1 uses asp::Duration for WebRequest timeouts.
+          $code = [regex]::Replace(
+            $code,
+            '\.timeout\(std::chrono::seconds\((\d+)\)\)',
+            '.timeout(asp::Duration::fromSecs($1))'
+          )
+
+          # These two legacy PlayerObject fields are not present in the 2.2091 bindings.
+          $code = $code.Replace("        ghost->m_stateNoStickX = real->m_stateNoStickX`r`n", "")
+          $code = $code.Replace("        ghost->m_stateNoStickY = real->m_stateNoStickY`r`n", "")
+          $code = $code.Replace("        ghost->m_stateNoStickX = real->m_stateNoStickX`n", "")
+          $code = $code.Replace("        ghost->m_stateNoStickY = real->m_stateNoStickY`n", "")
+
+          # Use an explicit local for the result status before passing the UI callback.
+          $code = $code.Replace(
+            '            queueInMainThread([ok = res.ok(), confirmed, n, pos] {',
+            '            bool requestOk = res.ok();' + "`r`n" + '            queueInMainThread([requestOk, confirmed, n, pos] {'
+          )
+          $code = $code.Replace('say("autoplay: {}", !ok ?', 'say("autoplay: {}", !requestOk ?')
+
+          Set-Content -LiteralPath $mainPath -Value $code -NoNewline
+          Write-Host "Applied Geode 6.1 / GD 2.2091 source compatibility fixes."
+
           Get-ChildItem -LiteralPath $source -Force |
             Where-Object { $_.Name -ne ".github" } |
             ForEach-Object {
