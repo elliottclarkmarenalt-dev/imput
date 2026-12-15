@@ -69,24 +69,28 @@ jobs:
           $code = $code.Replace('"description": "Turns Record Practice Macro on or off while you play.",', '"description": "Turns Record Macro on or off while you play.",')
           $code = $code.Replace('    int tickCount = 0;', '    int tickCount = 0;' + "`r`n" + '    // User-requested run gate: pause CBF at 16.52% and restore it at 60.78%.' + "`r`n" + '    bool progressGateOff = false;')
           $code = $code.Replace('        attemptStartTick = tickCount;  // v2.84.3' + "`r`n" + '        benchFinish();', '        attemptStartTick = tickCount;  // v2.84.3' + "`r`n" + '        if (progressGateOff) { buf.enabled = true; }' + "`r`n" + '        progressGateOff = false;' + "`r`n" + '        benchFinish();')
-          $code = $code.Replace('''        if (layer && this == layer->m_player1) {
-                      ++tickCount;''', '''        if (layer && this == layer->m_player1) {
-                      float progress = static_cast<float>(layer->m_gameState.m_currentProgress);
-                      if (!progressGateOff && progress >= 16.52f) {
-                          progressGateOff = true;
-                          buf.enabled = false;
-                          resetPending();
-                          forgetPress();
-                          refreshAutoTag();
-                          say("CBF paused at 16.52% (will resume at 60.78%)");
-                      }
-                      else if (progressGateOff && progress >= 60.78f) {
-                          progressGateOff = false;
-                          buf.enabled = true;
-                          refreshAutoTag();
-                          say("CBF resumed at 60.78%");
-                      }
-                      ++tickCount;''')
+          $newline = [Environment]::NewLine
+          $progressBlock = @(
+            '        if (layer && this == layer->m_player1) {',
+            '            float progress = static_cast<float>(layer->m_gameState.m_currentProgress);',
+            '            if (!progressGateOff && progress >= 16.52f) {',
+            '                progressGateOff = true;',
+            '                buf.enabled = false;',
+            '                resetPending();',
+            '                forgetPress();',
+            '                refreshAutoTag();',
+            '                say("CBF paused at 16.52% (will resume at 60.78%)");',
+            '            }',
+            '            else if (progressGateOff && progress >= 60.78f) {',
+            '                progressGateOff = false;',
+            '                buf.enabled = true;',
+            '                refreshAutoTag();',
+            '                say("CBF resumed at 60.78%");',
+            '            }',
+            '            ++tickCount;'
+          ) -join $newline
+          $code = [regex]::Replace($code, '(?m)^        if \(layer && this == layer->m_player1\) \{\r?\n            \+\+tickCount;', [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $progressBlock }, 1)
+          if (!$code.Contains('CBF paused at 16.52%')) { throw "Could not apply progress gate patch." }
           Set-Content -LiteralPath $mainPath -Value $code -NoNewline
           Write-Host "Applied CBF run recording and 16.52% / 60.78% progress gate."
 
