@@ -2,26 +2,50 @@ name: Build Mod
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    paths:
+      - 'imput-cbf-v3.2.5-windows-build-ready.zip'
+
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-        - name: Windows
-          os: windows-latest
-    name: ${{ matrix.config.name }}
-    runs-on: ${{ matrix.config.os }}
+    name: Windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Restore CBF v3.2.5 source package
+        shell: pwsh
+        run: |
+          $archive = "imput-cbf-v3.2.5-windows-build-ready.zip"
+          if (!(Test-Path $archive)) {
+            throw "Upload $archive to the repository root to build this version."
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath ".cbf-build" -Force
+          $source = Join-Path ".cbf-build" "imput_mod_src"
+          if (!(Test-Path (Join-Path $source "src/main.cpp"))) {
+            throw "The archive does not contain imput_mod_src/src/main.cpp."
+          }
+          Get-ChildItem -LiteralPath $source -Force |
+            Where-Object { $_.Name -ne ".github" } |
+            ForEach-Object {
+              Copy-Item -LiteralPath $_.FullName -Destination "." -Recurse -Force
+            }
+
+      - name: Verify target versions
+        shell: pwsh
+        run: |
+          $mod = Get-Content "mod.json" -Raw | ConvertFrom-Json
+          if ($mod.version -ne "v3.2.5") { throw "Wrong mod version: $($mod.version)" }
+          if ($mod.geode -ne "6.1.0") { throw "Wrong Geode version: $($mod.geode)" }
+          if ($mod.gd.win -ne "2.2091") { throw "Wrong Geometry Dash version: $($mod.gd.win)" }
+          Write-Host "Building $($mod.id) $($mod.version) for GD $($mod.gd.win) / Geode $($mod.geode)"
+
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
-          sdk: given  # the Geode version in mod.json
+          sdk: given
           cli: latest
           combine: true
-          target: ${{ matrix.config.target }}
+
       - name: Show compile errors
         if: failure()
         shell: bash
@@ -29,6 +53,7 @@ jobs:
           for d in build*/ ; do
             cmake --build "$d" 2>&1 | grep -E "error|Undefined|undefined|referenced from|ld: |symbol" | head -40 | sed 's/^/::error::/' || true
           done
+
   package:
     name: Package builds
     runs-on: ubuntu-latest
@@ -38,5 +63,5 @@ jobs:
         id: build
       - uses: actions/upload-artifact@v4
         with:
-          name: Build Output
+          name: CBF-v3.2.5-Windows
           path: ${{ steps.build.outputs.build-output }}
