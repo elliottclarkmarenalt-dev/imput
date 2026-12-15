@@ -45,10 +45,9 @@ jobs:
           )
 
           # These two legacy PlayerObject fields are not present in the 2.2091 bindings.
-          $code = $code.Replace("        ghost->m_stateNoStickX = real->m_stateNoStickX`r`n", "")
-          $code = $code.Replace("        ghost->m_stateNoStickY = real->m_stateNoStickY`r`n", "")
-          $code = $code.Replace("        ghost->m_stateNoStickX = real->m_stateNoStickX`n", "")
-          $code = $code.Replace("        ghost->m_stateNoStickY = real->m_stateNoStickY`n", "")
+          $code = [regex]::Replace($code, '(?m)^\s*ghost->m_stateNoStick[XY] = real->m_stateNoStick[XY];\r?\n', '')
+          # GD 2.2091 PlayLayer::init accepts only the level and replay flag.
+          $code = $code.Replace('PlayLayer::init(level, useReplay, dontCreateObjects)', 'PlayLayer::init(level, useReplay)')
 
           # Use an explicit local for the result status before passing the UI callback.
           $code = $code.Replace(
