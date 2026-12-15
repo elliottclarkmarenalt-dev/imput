@@ -156,7 +156,7 @@ jobs:
                   rebuildPage();
               }
 
-'@
+          '@
           $code = $code.Replace('    // test 91: your account:', $macroPage + '    // test 91: your account:')
           $nl = [Environment]::NewLine
           $code = $code.Replace('            case 3: pageTools(); break;' + $nl + '            case TAB_ACCOUNT:', '            case 3: pageTools(); break;' + $nl + '            case 4: pageMacros(); break;' + $nl + '            case TAB_ACCOUNT:')
