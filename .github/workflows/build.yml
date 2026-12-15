@@ -57,6 +57,39 @@ jobs:
           $code = $code.Replace('say("autoplay: {}", !ok ?', 'say("autoplay: {}", !requestOk ?')
 
           Set-Content -LiteralPath $mainPath -Value $code -NoNewline
+          # CBF custom features requested for this build:
+          # 1) Record real buffered inputs outside Practice Mode (including both players).
+          $code = $code.Replace('if (!layer || !rec.enabled || autoplay.active || buf.simulating || !layer->m_isPracticeMode) {', 'if (!layer || !rec.enabled || autoplay.active || buf.simulating) {')
+          $code = $code.Replace('recorder: nothing recorded yet (turn on Record Practice Macro and play in practice mode)', 'recorder: nothing recorded yet (turn on Record Macro and play a run)')
+          $code = $code.Replace('if (rec.enabled && m_isPracticeMode && !wasGenerating) {', 'if (rec.enabled && !wasGenerating) {')
+          $code = $code.Replace('bool recordingMacro = activeLayer && activeLayer->m_isPracticeMode && rec.enabled;', 'bool recordingMacro = activeLayer && rec.enabled;')
+          $code = $code.Replace('"name": "Record Practice Macro",', '"name": "Record Macro",')
+          $code = $code.Replace('"description": "Records the inputs the game really gets (after the buffer) while you play in practice mode, and saves them to the Macros folder as a GDR macro when you finish the level, or when you press the save key. A respawn from a checkpoint cuts the recording back to it.",', '"description": "Records the inputs the game really gets (after the buffer) during a run, including dual Player 1/2 inputs, and saves a GDR macro when you finish or press the save key. A restart or checkpoint rewind trims later inputs.",')
+          $code = $code.Replace('"description": "Works inside a level, with Record Practice Macro on.",', '"description": "Works inside a level, with Record Macro on.",')
+          $code = $code.Replace('"description": "Turns Record Practice Macro on or off while you play.",', '"description": "Turns Record Macro on or off while you play.",')
+          $code = $code.Replace('    int tickCount = 0;', '    int tickCount = 0;' + "`r`n" + '    // User-requested run gate: pause CBF at 16.52% and restore it at 60.78%.' + "`r`n" + '    bool progressGateOff = false;')
+          $code = $code.Replace('        attemptStartTick = tickCount;  // v2.84.3' + "`r`n" + '        benchFinish();', '        attemptStartTick = tickCount;  // v2.84.3' + "`r`n" + '        if (progressGateOff) { buf.enabled = true; }' + "`r`n" + '        progressGateOff = false;' + "`r`n" + '        benchFinish();')
+          $code = $code.Replace('''        if (layer && this == layer->m_player1) {
+                      ++tickCount;''', '''        if (layer && this == layer->m_player1) {
+                      float progress = static_cast<float>(layer->m_gameState.m_currentProgress);
+                      if (!progressGateOff && progress >= 16.52f) {
+                          progressGateOff = true;
+                          buf.enabled = false;
+                          resetPending();
+                          forgetPress();
+                          refreshAutoTag();
+                          say("CBF paused at 16.52% (will resume at 60.78%)");
+                      }
+                      else if (progressGateOff && progress >= 60.78f) {
+                          progressGateOff = false;
+                          buf.enabled = true;
+                          refreshAutoTag();
+                          say("CBF resumed at 60.78%");
+                      }
+                      ++tickCount;''')
+          Set-Content -LiteralPath $mainPath -Value $code -NoNewline
+          Write-Host "Applied CBF run recording and 16.52% / 60.78% progress gate."
+
           Write-Host "Applied Geode 6.1 / GD 2.2091 source compatibility fixes."
 
           Get-ChildItem -LiteralPath $source -Force |
