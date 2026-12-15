@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'imput-cbf-v3.2.5-windows-build-ready.zip'
+      - 'imput-cbf-v3.2.5-windows-build-ready(1).zip'
 
 jobs:
   build:
@@ -17,7 +18,10 @@ jobs:
         run: |
           $archive = "imput-cbf-v3.2.5-windows-build-ready.zip"
           if (!(Test-Path $archive)) {
-            throw "Upload $archive to the repository root to build this version."
+            $archive = "imput-cbf-v3.2.5-windows-build-ready(1).zip"
+          }
+          if (!(Test-Path $archive)) {
+            throw "Upload the v3.2.5 build-ready ZIP to the repository root."
           }
           Expand-Archive -LiteralPath $archive -DestinationPath ".cbf-build" -Force
           $source = Join-Path ".cbf-build" "imput_mod_src"
