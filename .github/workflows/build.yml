@@ -94,6 +94,75 @@ jobs:
           if (!$code.Contains('CBF paused at 16.52%')) { throw "Could not apply progress gate patch." }
           Set-Content -LiteralPath $mainPath -Value $code -NoNewline
           Write-Host "Applied CBF run recording and 16.52% / 60.78% progress gate."
+          # Add a dedicated Macros page to the in-game left navigation.
+          $code = $code.Replace(
+            'static constexpr char const* TABS[] = { "Log", "Stage", "Modes", "Tools", "Account" };  // test 91: Account',
+            'static constexpr char const* TABS[] = { "Log", "Stage", "Modes", "Tools", "Macros", "Account" };  // custom Macros page'
+          )
+          $code = $code.Replace('static constexpr int TAB_ACCOUNT = 4;', 'static constexpr int TAB_ACCOUNT = 5;')
+          $code = $code.Replace('static constexpr int TAB_TUNING = 5;', 'static constexpr int TAB_TUNING = 6;')
+          $code = $code.Replace('static constexpr int TAB_SETTINGS = 6;', 'static constexpr int TAB_SETTINGS = 7;')
+          $macroPage = @'
+              void pageMacros() {
+                  pageTitle("Macros");
+                  float x = contentX(), w = contentW(), top = contentTop();
+                  float colW = (w - 6.f) / 2.f;
+                  bool recording = Mod::get()->getSettingValue<bool>("record-macro");
+                  card({ x, FOOT + 6.f, colW, top - FOOT - 6.f }, "Recording", "GDR macro");
+                  label(m_page, recording ? "RECORDING ENABLED" : "Recording is off", 0.48f,
+                      recording ? ccColor3B { 90, 230, 130 } : m_muted, { x + colW / 2.f, top - 34.f });
+                  label(m_page, "Captures buffered inputs for both players.", 0.34f, m_muted,
+                      { x + colW / 2.f, top - 52.f })->limitLabelWidth(colW - 18.f, 0.34f, 0.12f);
+                  button(m_pageMenu, recording ? "Stop Recording" : "Record Macro", menu_selector(BufferMenu::onRecordToggle),
+                      { x + colW / 2.f, top - 82.f }, colW - 18.f, true, 0, 19.f);
+                  button(m_pageMenu, "Save Recording", menu_selector(BufferMenu::onSaveMacro),
+                      { x + colW / 2.f, top - 111.f }, colW - 18.f);
+                  label(m_page, "F2 saves. F3 toggles recording.", 0.33f, m_muted,
+                      { x + colW / 2.f, FOOT + 26.f });
+                  float rx = x + colW + 6.f;
+                  card({ rx, FOOT + 6.f, colW, top - FOOT - 6.f }, "Macro Files", "local files");
+                  label(m_page, "Open your saved GDR macros or", 0.35f, m_muted,
+                      { rx + colW / 2.f, top - 34.f });
+                  label(m_page, "choose one for the current level.", 0.35f, m_muted,
+                      { rx + colW / 2.f, top - 48.f });
+                  button(m_pageMenu, "Open Macro Files", menu_selector(BufferMenu::onMacros),
+                      { rx + colW / 2.f, top - 78.f }, colW - 18.f, true, 0, 18.f);
+                  button(m_pageMenu, "Choose Macro", menu_selector(BufferMenu::onChooseMacro),
+                      { rx + colW / 2.f, top - 107.f }, colW - 18.f);
+                  button(m_pageMenu, autoplay.active ? "Stop Playback" : "Start Playback",
+                      menu_selector(BufferMenu::onAutoplay), { rx + colW / 2.f, top - 136.f },
+                      colW - 18.f, !autoplay.active, 0, 18.f);
+                  label(m_page, autoplay.active ? "Playback is running." : "Playback starts in a level.",
+                      0.33f, m_muted, { rx + colW / 2.f, FOOT + 26.f });
+              }
+
+              void onRecordToggle(CCObject*) {
+                  auto* mod = Mod::get();
+                  bool on = !mod->getSettingValue<bool>("record-macro");
+                  mod->setSettingValue<bool>("record-macro", on);
+                  rec.enabled = on;
+                  if (on) {
+                      rec.inputs.clear();
+                      rec.fixes.clear();
+                      rec.lastFrame = -1;
+                      rec.age = 60;
+                  }
+                  say("macro recording {}", on ? "ON" : "OFF");
+                  rebuildPage();
+              }
+
+              void onSaveMacro(CCObject*) {
+                  recSave(GameManager::get()->m_playLayer);
+                  rebuildPage();
+              }
+
+'@
+          $code = $code.Replace('    // test 91: your account:', $macroPage + '    // test 91: your account:')
+          $nl = [Environment]::NewLine
+          $code = $code.Replace('            case 3: pageTools(); break;' + $nl + '            case TAB_ACCOUNT:', '            case 3: pageTools(); break;' + $nl + '            case 4: pageMacros(); break;' + $nl + '            case TAB_ACCOUNT:')
+          if (!$code.Contains('void pageMacros()') -or !$code.Contains('case 4: pageMacros();')) { throw "Could not add the Macros page." }
+          Set-Content -LiteralPath $mainPath -Value $code -NoNewline
+
 
           Write-Host "Applied Geode 6.1 / GD 2.2091 source compatibility fixes."
 
