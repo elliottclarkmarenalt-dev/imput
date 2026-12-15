@@ -89,7 +89,8 @@ jobs:
             '            }',
             '            ++tickCount;'
           ) -join $newline
-          $code = [regex]::Replace($code, '(?m)^        if \(layer && this == layer->m_player1\) \{\r?\n            \+\+tickCount;', [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $progressBlock }, 1)
+          $progressRegex = [regex]::new('(?m)^        if \(layer && this == layer->m_player1\) \{\r?\n            \+\+tickCount;')
+          $code = $progressRegex.Replace($code, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $progressBlock }, 1)
           if (!$code.Contains('CBF paused at 16.52%')) { throw "Could not apply progress gate patch." }
           Set-Content -LiteralPath $mainPath -Value $code -NoNewline
           Write-Host "Applied CBF run recording and 16.52% / 60.78% progress gate."
